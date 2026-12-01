@@ -1,5 +1,6 @@
 package com.example.appmovil.repository.models
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -39,13 +40,26 @@ import com.example.appmovil.repository.models.Usuario
             parentColumns = ["id"],
             childColumns = ["usuarioId"],
             onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = Medicion::class,
+            parentColumns = ["id"],
+            childColumns = ["medicionId"],
+            onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("empresaId"), Index("sucursalId"), Index("usuarioId")]
+    indices = [
+        Index("empresaId"),
+        Index("sucursalId"),
+        Index("maquinaId"),
+        Index("usuarioId"),
+        Index(value = ["medicionId"], unique = true)
+    ]
 )
 data class Informe(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
+    val medicionId: Long,
     val empresaId: Long,
     val sucursalId: Long,
     val maquinaId: Long,
@@ -56,5 +70,13 @@ data class Informe(
     val observaciones: String = "",
     val precio: Double? = null,
     val fechaHora: String,
-    val pdfPath: String
+    val pdfPath: String,
+    // Datos de la lectura anterior y de la foto, necesarios para regenerar
+    // el PDF cuando el informe se edita.
+    val previaValores: String? = null,
+    val previaFecha: String? = null,
+    val fotoPath: String? = null,
+    // Condiciones ambientales al momento de emitir el protocolo.
+    @Embedded(prefix = "cond_")
+    val condiciones: CondicionesAmbientales = CondicionesAmbientales()
 )

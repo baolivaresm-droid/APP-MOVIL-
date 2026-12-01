@@ -7,6 +7,7 @@ import com.example.appmovil.repository.data.AppDatabase
 import com.example.appmovil.repository.models.Asignacion
 import com.example.appmovil.repository.models.Empresa
 import com.example.appmovil.repository.models.Sucursal
+import com.example.appmovil.retrofit.SyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withContext
 class AsignacionViewModel(application: Application) : AndroidViewModel(application) {
 
     private val asignacionDao = AppDatabase.getDatabase(application).asignacionDao()
+    private val syncManager = SyncManager(application)
 
     private val _usuarioId = MutableStateFlow(0L)
     private val _empresaId = MutableStateFlow(0L)
@@ -71,7 +73,10 @@ class AsignacionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun desasignar(usuarioId: Long, sucursalId: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { asignacionDao.deleteAsignacion(usuarioId, sucursalId) }
+            withContext(Dispatchers.IO) {
+                asignacionDao.deleteAsignacion(usuarioId, sucursalId)
+                syncManager.eliminarAsignacion(usuarioId, sucursalId)
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.appmovil.repository.models
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -20,14 +21,21 @@ import com.example.appmovil.repository.models.Maquina
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("maquinaId")]
+    indices = [Index("maquinaId"), Index("usuarioId")]
 )
 data class Medicion(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
     val maquinaId: Long,
+    val usuarioId: Long? = null,
     val valores: String,
     val observaciones: String = "",
     val fechaHora: String,
-    val precio: Double? = null
+    val precio: Double? = null,
+    // Ruta de la foto de evidencia en el almacenamiento interno. Se conserva
+    // para poder regenerar el PDF al editar la medición.
+    val fotoPath: String? = null,
+    // Condiciones ambientales obtenidas desde Open-Meteo al momento de la prueba.
+    @Embedded(prefix = "cond_")
+    val condiciones: CondicionesAmbientales = CondicionesAmbientales()
 )

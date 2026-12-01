@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
@@ -35,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.appmovil.repository.models.Sucursal
 import com.example.appmovil.repository.models.Usuario
+import com.example.appmovil.repository.models.Asignacion
 import com.example.appmovil.repository.models.ESTADO_APROBADO
 import com.example.appmovil.viewmodels.AdminViewModel
 import com.example.appmovil.viewmodels.Validaciones
@@ -62,6 +61,7 @@ fun AdminEmpresaScreen(
     val empresas by adminViewModel.empresas.collectAsStateWithLifecycle()
     val tecnicos by adminViewModel.tecnicos.collectAsStateWithLifecycle()
     val todasLasSucursales by adminViewModel.sucursales.collectAsStateWithLifecycle()
+    val asignaciones by adminViewModel.asignaciones.collectAsStateWithLifecycle()
     val empresa = empresas.find { it.id == empresaId }
     val sucursales = todasLasSucursales.filter { it.empresaId == empresaId }
 
@@ -288,6 +288,7 @@ fun AdminEmpresaScreen(
         AsignarTecnicosDialog(
             sucursal = sucursal,
             tecnicos = tecnicos,
+            asignaciones = asignaciones,
             onDismiss = { sucursalParaAsignar = null },
             onAsignar = { usuarioId ->
                 adminViewModel.asignarSucursal(usuarioId, sucursal.id)
@@ -323,12 +324,16 @@ fun AdminEmpresaScreen(
 private fun AsignarTecnicosDialog(
     sucursal: Sucursal,
     tecnicos: List<Usuario>,
+    asignaciones: List<Asignacion>,
     onDismiss: () -> Unit,
     onAsignar: (Long) -> Unit,
     onDesasignar: (Long) -> Unit
 ) {
+    val actuales = remember(sucursal.id, asignaciones) {
+        asignaciones.filter { it.sucursalId == sucursal.id }.map { it.usuarioId }.toSet()
+    }
     // selected: ids de técnicos marcados en el dialog.
-    val seleccionados = remember { mutableStateOf(setOf<Long>()) }
+    var seleccionados by remember(sucursal.id, actuales) { mutableStateOf(actuales) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -353,12 +358,12 @@ private fun AsignarTecnicosDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
-                                checked = tecnico.id in seleccionados.value,
+                                checked = tecnico.id in seleccionados,
                                 onCheckedChange = { marcado ->
-                                    seleccionados.value = if (marcado) {
-                                        seleccionados.value + tecnico.id
+                                    seleccionados = if (marcado) {
+                                        seleccionados + tecnico.id
                                     } else {
-                                        seleccionados.value - tecnico.id
+                                        seleccionados - tecnico.id
                                     }
                                 }
                             )
@@ -377,13 +382,6 @@ private fun AsignarTecnicosDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { onAsignar(tecnico.id) }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Asignar",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                     }
                 }
@@ -391,9 +389,14 @@ private fun AsignarTecnicosDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                seleccionados.value.forEach { onAsignar(it) }
+                seleccionados.forEach { usuarioId ->
+                    if (usuarioId !in actuales) onAsignar(usuarioId)
+                }
+                actuales.forEach { usuarioId ->
+                    if (usuarioId !in seleccionados) onDesasignar(usuarioId)
+                }
                 onDismiss()
-            }) { Text("Asignar") }
+            }) { Text("Guardar asignación") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cerrar") }

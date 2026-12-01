@@ -9,10 +9,12 @@ import com.example.appmovil.repository.models.ESTADO_APROBADO
 import com.example.appmovil.repository.models.ESTADO_PENDIENTE
 import com.example.appmovil.repository.models.ESTADO_RECHAZADO
 import com.example.appmovil.repository.models.Empresa
+import com.example.appmovil.repository.models.Informe
 import com.example.appmovil.repository.models.Maquina
 import com.example.appmovil.repository.models.ROL_TECNICO
 import com.example.appmovil.repository.models.Sucursal
 import com.example.appmovil.repository.models.Usuario
+import com.example.appmovil.retrofit.SyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 // Panel del administrador de Induztek: aprueba cuentas, crea empresas y
 // sucursales, y valida la maquinaria que proponen los técnicos.
@@ -31,6 +34,8 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     private val sucursalDao = db.sucursalDao()
     private val maquinaDao = db.maquinaDao()
     private val asignacionDao = db.asignacionDao()
+    private val informeDao = db.informeDao()
+    private val syncManager = SyncManager(application)
 
     // ---- Cuentas de técnicos ----
     val tecnicos: StateFlow<List<Usuario>> = usuarioDao.getUsuariosPorRol(ROL_TECNICO)
@@ -71,6 +76,49 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Editar los datos de un técnico. Si el correo ya está en uso, Room lanza
+    // una excepción por el índice único y se avisa a la pantalla.
+    fun editarTecnico(
+        usuarioId: Long,
+        nombre: String,
+        email: String,
+        telefono: String,
+        estado: String,
+        onError: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val actual = usuarioDao.getUsuarioById(usuarioId) ?: return@withContext false
+                    usuarioDao.updateUsuario(
+                        actual.copy(
+                            nombre = nombre.trim(),
+                            email = email.trim().lowercase(),
+                            telefono = telefono.trim(),
+                            estado = estado
+                        )
+                    )
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            if (!ok) onError()
+        }
+    }
+
+    // Eliminar un técnico: borra sus asignaciones e informes (FK CASCADE) y
+    // los PDF asociados. Las mediciones se conservan como historial técnico.
+    fun eliminarTecnico(usuarioId: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                borrarPdfs(informeDao.getInformesByUsuario(usuarioId))
+                usuarioDao.deleteUsuario(usuarioId)
+                syncManager.eliminarUsuario(usuarioId)
+            }
+        }
+    }
+
     // ---- Empresas ----
     fun guardarEmpresa(nombre: String, rut: String) {
         viewModelScope.launch {
@@ -82,7 +130,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun eliminarEmpresa(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { empresaDao.deleteEmpresa(id) }
+            withContext(Dispatchers.IO) {
+                borrarPdfs(informeDao.getInformesByEmpresa(id))
+                empresaDao.deleteEmpresa(id)
+                syncManager.eliminarEmpresa(id)
+            }
         }
     }
 
@@ -121,7 +173,11 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun eliminarSucursal(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { sucursalDao.deleteSucursal(id) }
+            withContext(Dispatchers.IO) {
+                borrarPdfs(informeDao.getInformesBySucursal(id))
+                sucursalDao.deleteSucursal(id)
+                syncManager.eliminarSucursal(id)
+            }
         }
     }
 
@@ -175,17 +231,41 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
     fun aprobarMaquina(id: Long) = cambiarEstadoMaquina(id, ESTADO_APROBADO)
 
     // Editar una máquina registrada/propuesta: permite corregir categoría o código.
-    fun editarMaquina(maquinaId: Long, sucursalId: Long, categoria: String, codigo: String) {
+    fun editarMaquina(
+        maquinaId: Long,
+        sucursalId: Long,
+        categoria: String,
+        codigo: String,
+        onError: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val actual = maquinaDao.getMaquinaById(maquinaId) ?: return@withContext false
+                    maquinaDao.updateMaquina(
+                        actual.copy(
+                            sucursalId = sucursalId,
+                            categoria = categoria.trim(),
+                            codigo = codigo.trim().uppercase()
+                        )
+                    )
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            if (!ok) onError()
+        }
+    }
+
+    // Eliminar una máquina: sus mediciones e informes se borran en cascada.
+    // Los PDF se eliminan antes para no dejar archivos huérfanos.
+    fun eliminarMaquina(id: Long) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val actual = maquinaDao.getMaquinaById(maquinaId) ?: return@withContext
-                maquinaDao.updateMaquina(
-                    actual.copy(
-                        sucursalId = sucursalId,
-                        categoria = categoria.trim(),
-                        codigo = codigo.trim().uppercase()
-                    )
-                )
+                borrarPdfs(informeDao.getInformesByMaquina(id))
+                maquinaDao.deleteMaquina(id)
+                syncManager.eliminarMaquina(id)
             }
         }
     }
@@ -214,7 +294,10 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
 
     fun desasignarSucursal(usuarioId: Long, sucursalId: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { asignacionDao.deleteAsignacion(usuarioId, sucursalId) }
+            withContext(Dispatchers.IO) {
+                asignacionDao.deleteAsignacion(usuarioId, sucursalId)
+                syncManager.eliminarAsignacion(usuarioId, sucursalId)
+            }
         }
     }
 
@@ -229,6 +312,12 @@ class AdminViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    private fun borrarPdfs(informes: List<Informe>) {
+        informes.forEach { informe ->
+            runCatching { File(informe.pdfPath).delete() }
         }
     }
 }

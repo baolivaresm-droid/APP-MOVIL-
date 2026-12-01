@@ -28,13 +28,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,13 +60,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.appmovil.repository.models.CondicionesAmbientales
 import com.example.appmovil.repository.models.Maquina
 import com.example.appmovil.repository.models.Medicion
 import com.example.appmovil.view.utils.CameraCapture
+import com.example.appmovil.viewmodels.CondicionesAmbientalesViewModel
+import com.example.appmovil.viewmodels.CondicionesUiState
 import com.example.appmovil.viewmodels.MaquinaViewModel
 import com.example.appmovil.viewmodels.MedicionViewModel
 import com.example.appmovil.view.utils.AnimacionEntradaFormulario
+import com.example.appmovil.viewmodels.SucursalViewModel
 import com.example.appmovil.viewmodels.Validaciones
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,8 +83,11 @@ import java.util.Locale
 @Composable
 fun MedicionFormScreen(
     maquinaId: Long,
+    usuarioId: Long,
     maquinaViewModel: MaquinaViewModel,
     medicionViewModel: MedicionViewModel,
+    sucursalViewModel: SucursalViewModel,
+    condicionesViewModel: CondicionesAmbientalesViewModel,
     onBackClick: () -> Unit,
     onMedicionGuardada: (Long) -> Unit,
     onNavigateToInforme: (Long) -> Unit
@@ -84,6 +97,7 @@ fun MedicionFormScreen(
     LaunchedEffect(maquinaId) { medicionViewModel.observarMaquina(maquinaId) }
     val mediciones by medicionViewModel.mediciones.collectAsStateWithLifecycle()
     val maquinasEmpresa by maquinaViewModel.maquinas.collectAsStateWithLifecycle()
+    val condicionesState by condicionesViewModel.uiState.collectAsStateWithLifecycle()
 
     var maquina by remember(maquinaId) { mutableStateOf<Maquina?>(null) }
     LaunchedEffect(maquinaId, maquinasEmpresa) {
@@ -105,14 +119,17 @@ fun MedicionFormScreen(
     var yaGuardado by remember { mutableStateOf(false) }
     // Medición que se está editando (modo "corrección" del técnico); null = crear nueva.
     var editandoMedicion by remember { mutableStateOf<Medicion?>(null) }
+    var medicionAEliminar by remember { mutableStateOf<Medicion?>(null) }
+    var comuna by remember { mutableStateOf<String?>(null) }
+    var condiciones by remember { mutableStateOf(CondicionesAmbientales()) }
 
-    // Edición de la medición vigente: el técnico corrige el valor antes de que la
-    // prueba quede consolidada como histórica (evita lecturas corruptas en el informe).
+    // Edición de una medición: el técnico corrige valores, observaciones o precio.
     val iniciarEdicion = { med: Medicion ->
         editandoMedicion = med
         valores = med.valores
         observaciones = med.observaciones
         precio = med.precio?.toString().orEmpty()
+        fotoEvidencia = med.fotoPath.orEmpty()
         yaGuardado = false
     }
     val cancelarEdicion = {
@@ -120,7 +137,34 @@ fun MedicionFormScreen(
         valores = ""
         observaciones = ""
         precio = ""
+        fotoEvidencia = ""
+        condiciones = CondicionesAmbientales()
         yaGuardado = false
+    }
+
+    // Al crear una medicion se consulta Open-Meteo con la comuna de la sucursal.
+    // Al editar se conserva la foto historica de condiciones de esa medicion.
+    LaunchedEffect(maquina?.sucursalId, editandoMedicion?.id) {
+        val editando = editandoMedicion
+        if (editando != null) {
+            condiciones = editando.condiciones
+            condicionesViewModel.fijarCondiciones(editando.condiciones)
+            return@LaunchedEffect
+        }
+        val sucursalId = maquina?.sucursalId ?: return@LaunchedEffect
+        condicionesViewModel.limpiar()
+        condiciones = CondicionesAmbientales()
+        val sucursal = sucursalViewModel.getSucursal(sucursalId)
+        comuna = sucursal?.comuna
+        if (!sucursal?.comuna.isNullOrBlank()) {
+            condicionesViewModel.cargar(sucursal!!.comuna!!)
+        }
+    }
+
+    LaunchedEffect(condicionesState.condiciones, editandoMedicion?.id) {
+        if (editandoMedicion == null) {
+            condicionesState.condiciones?.let { condiciones = it }
+        }
     }
 
     // Galería moderna (PhotoPicker): alternativa a la cámara para adjuntar la foto
@@ -128,20 +172,24 @@ fun MedicionFormScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         uri?.let {
-            fotoEvidencia = it.toString()
+            // Copia la imagen elegida al almacenamiento interno para que la
+            // evidencia siga disponible al editar la medición más adelante.
+            fotoEvidencia = copiarFotoInterna(context, it) ?: it.toString()
             Toast.makeText(context, "Foto de evidencia seleccionada", Toast.LENGTH_SHORT).show()
         }
     }
 
     val medicionError = Validaciones.medicion(valores)
     val precioError = Validaciones.precio(precio)
-    // La foto del equipo es obligatoria en cada medición: es la evidencia de cómo
-    // estaba el equipo en el momento de la prueba.
-    val requiereFoto = fotoEvidencia.isBlank()
+    // La foto del equipo es obligatoria al crear una medición nueva. Al editar
+    // una medición antigua se permite conservar la evidencia existente o no
+    // tenerla, para no bloquear la corrección de datos.
+    val requiereFoto = editandoMedicion == null && fotoEvidencia.isBlank()
     val esValido = if (editandoMedicion != null) {
-        medicionError == null && !requiereFoto
+        medicionError == null && !requiereFoto && precioError == null
     } else {
-        valores.isNotBlank() && medicionError == null && !requiereFoto && !yaGuardado
+        valores.isNotBlank() && medicionError == null && !requiereFoto &&
+            precioError == null && !yaGuardado
     }
 
     // ANIMACIÓN 1 (view/utils/Animations.kt): la cámara se abre a pantalla completa
@@ -207,7 +255,8 @@ fun MedicionFormScreen(
                             med = med,
                             onClick = { onNavigateToInforme(med.id) },
                             onEditar = { iniciarEdicion(med) },
-                            editable = med.id == mediciones.firstOrNull()?.id
+                            onEliminar = { medicionAEliminar = med },
+                            editable = true
                         )
                     }
                 }
@@ -251,8 +300,9 @@ fun MedicionFormScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            // La foto se guarda en la medición y se adjunta como evidencia al PDF.
             Text(
-                text = "La foto se adjunta como evidencia al protocolo PDF.",
+                text = "La foto queda asociada a la medición y se adjunta al protocolo PDF.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth()
@@ -304,6 +354,17 @@ fun MedicionFormScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+            CondicionesAmbientalesCard(
+                state = condicionesState,
+                condiciones = condiciones,
+                comuna = comuna,
+                puedeActualizar = editandoMedicion == null,
+                onRefrescar = {
+                    comuna?.let { condicionesViewModel.cargar(it, forzar = true) }
+                }
+            )
+
             // ANIMACIÓN 1 (view/utils/Animations.kt): mensaje de formulario listo
             AnimatedVisibility(visible = esValido) {
                 Text(
@@ -318,20 +379,21 @@ fun MedicionFormScreen(
             Button(
                 onClick = {
                     val m = maquina ?: return@Button
-                    if (medicionError != null || requiereFoto) return@Button
-                    val precioNum = precio.trim().replace(",", ".").toDoubleOrNull()
+                    if (medicionError != null || requiereFoto || precioError != null) return@Button
+                    val precioNum = Validaciones.precioNumero(precio)
                     triggerHapticFeedback(context)
-                    // La foto viaja en memoria hasta el informe: la app no la guarda.
                     medicionViewModel.setFotoEvidencia(fotoEvidencia)
                     val editando = editandoMedicion
                     if (editando != null) {
-                        // Modo edición: se corrige la medición vigente sin crear una nueva.
+                        // Modo edición: se corrige la medición sin crear una nueva.
                         medicionViewModel.editarMedicion(
                             medicionId = editando.id,
                             valores = valores,
                             observaciones = observaciones,
                             fechaHora = editando.fechaHora,
-                            precio = precioNum
+                            precio = precioNum,
+                            fotoPath = fotoEvidencia.ifBlank { null },
+                            condiciones = condiciones
                         )
                         ultimaGuardadaId = editando.id
                         editandoMedicion = null
@@ -343,10 +405,13 @@ fun MedicionFormScreen(
                         val fechaActual = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
                         medicionViewModel.guardarMedicion(
                             maquinaId = m.id,
+                            usuarioId = usuarioId.takeIf { it > 0L },
                             valores = valores,
                             observaciones = observaciones,
                             fechaHora = fechaActual,
-                            precio = precioNum
+                            precio = precioNum,
+                            fotoPath = fotoEvidencia.ifBlank { null },
+                            condiciones = condiciones
                         ) { nuevoId ->
                             ultimaGuardadaId = nuevoId
                             valores = ""
@@ -386,6 +451,136 @@ fun MedicionFormScreen(
             }
         )
     }
+
+    medicionAEliminar?.let { med ->
+        AlertDialog(
+            onDismissRequest = { medicionAEliminar = null },
+            title = { Text("Eliminar medición") },
+            text = {
+                Text(
+                    "Se eliminará la medición del ${med.fechaHora} y su protocolo PDF si fue emitido. " +
+                        "Esta acción no se puede deshacer."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    medicionViewModel.eliminarMedicion(med.id) {
+                        if (ultimaGuardadaId == med.id) ultimaGuardadaId = 0L
+                        if (editandoMedicion?.id == med.id) cancelarEdicion()
+                        medicionAEliminar = null
+                    }
+                }) { Text("Eliminar") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { medicionAEliminar = null }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CondicionesAmbientalesCard(
+    state: CondicionesUiState,
+    condiciones: CondicionesAmbientales,
+    comuna: String?,
+    puedeActualizar: Boolean,
+    onRefrescar: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Cloud,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Condiciones ambientales",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = comuna?.let { "Comuna: $it" } ?: "Sucursal sin comuna configurada",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (puedeActualizar) {
+                    IconButton(onClick = onRefrescar, enabled = !state.cargando) {
+                        if (state.cargando) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Actualizar condiciones ambientales",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            if (condiciones.disponible) {
+                Text(
+                    text = condiciones.resumen(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                condiciones.fechaConsulta?.let {
+                    Text(
+                        text = "Open-Meteo · $it",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                val advertencias = condiciones.advertencias()
+                if (advertencias.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    advertencias.forEach { aviso ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Icon(
+                                imageVector = Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = aviso,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            } else if (state.cargando) {
+                Text(
+                    text = "Consultando Open-Meteo para esta comuna...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "Sin datos ambientales. La medición se puede guardar igualmente.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            state.error?.let { error ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
 }
 
 // Formatea el valor del trabajo para mostrarlo en pantalla y en el protocolo
@@ -397,6 +592,7 @@ private fun HistorialCard(
     med: Medicion,
     onClick: () -> Unit,
     onEditar: (Long) -> Unit = {},
+    onEliminar: () -> Unit = {},
     editable: Boolean = false
 ) {
     Card(
@@ -428,13 +624,23 @@ private fun HistorialCard(
                     }
                 }
                 if (editable) {
-                    IconButton(onClick = { onEditar(med.id) }) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Editar medición",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Row {
+                        IconButton(onClick = { onEditar(med.id) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Editar medición",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(onClick = onEliminar) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Eliminar medición",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -445,6 +651,17 @@ private fun HistorialCard(
             )
         }
     }
+}
+
+private fun copiarFotoInterna(context: Context, uri: Uri): String? = try {
+    val dir = File(context.filesDir, "fotos/mediciones").apply { mkdirs() }
+    val destino = File(dir, "img_${System.currentTimeMillis()}.jpg")
+    context.contentResolver.openInputStream(uri)?.use { entrada ->
+        destino.outputStream().use { salida -> entrada.copyTo(salida) }
+    }
+    Uri.fromFile(destino).toString()
+} catch (e: Exception) {
+    null
 }
 
 fun triggerHapticFeedback(context: Context) {

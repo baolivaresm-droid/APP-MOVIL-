@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.appmovil.repository.models.CondicionesAmbientales
 import com.example.appmovil.view.utils.InformePdf
 import com.example.appmovil.repository.models.Usuario
 import com.example.appmovil.repository.models.ESTADO_APROBADO
@@ -92,7 +93,9 @@ fun InformeScreen(
     var maquinaPendiente by remember { mutableStateOf(false) }
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var generando by remember { mutableStateOf(false) }
-    // Foto de evidencia: vive en memoria (el ViewModel) mientras se arma el protocolo.
+    var fotoGuardada by remember { mutableStateOf<String?>(null) }
+    var condiciones by remember { mutableStateOf(CondicionesAmbientales()) }
+    // Foto de evidencia de la medición abierta; se sincroniza desde Room.
     val fotoEvidencia by medicionViewModel.fotoEvidencia.collectAsStateWithLifecycle()
 
     LaunchedEffect(medicionId) {
@@ -115,6 +118,11 @@ fun InformeScreen(
             actualObs = actual.observaciones
             actualFecha = actual.fechaHora
             actualPrecio = actual.precio
+            fotoGuardada = actual.fotoPath
+            condiciones = actual.condiciones
+            // Sincroniza la foto en memoria con la medición abierta: evita que
+            // una evidencia de otra máquina se cuele en este protocolo.
+            medicionViewModel.setFotoEvidencia(actual.fotoPath)
             previaValores = previa?.valores
             previaFecha = previa?.fechaHora
 
@@ -331,12 +339,14 @@ fun InformeScreen(
                                             actualPrecio = actualPrecio,
                                             previaValores = previaValores,
                                             previaFecha = previaFecha,
-                                            fotoEvidencia = fotoEvidencia
+                                            fotoEvidencia = fotoEvidencia?.takeIf { it.isNotBlank() } ?: fotoGuardada,
+                                            condiciones = condiciones
                                         )
                                     )
                                     // El protocolo emitido queda en el historial del
                                     // administrador, ordenado por empresa y sucursal.
                                     informeViewModel.registrar(
+                                        medicionId = medicionId,
                                         empresaId = empresaId,
                                         sucursalId = sucursalId,
                                         maquinaId = maquinaId,
@@ -347,7 +357,11 @@ fun InformeScreen(
                                         observaciones = actualObs,
                                         precio = actualPrecio,
                                         fechaHora = actualFecha,
-                                        pdfPath = file.absolutePath
+                                        pdfPath = file.absolutePath,
+                                        previaValores = previaValores,
+                                        previaFecha = previaFecha,
+                                        fotoPath = fotoEvidencia?.takeIf { it.isNotBlank() } ?: fotoGuardada,
+                                        condiciones = condiciones
                                     )
                                     withContext(Dispatchers.Main) {
                                         pdfFile = file

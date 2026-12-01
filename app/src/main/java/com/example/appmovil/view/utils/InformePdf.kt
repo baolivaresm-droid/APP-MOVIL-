@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.example.appmovil.repository.models.CondicionesAmbientales
 import java.io.File
 import java.util.Locale
 
@@ -38,8 +39,11 @@ object InformePdf {
         val actualPrecio: Double?,
         val previaValores: String?,
         val previaFecha: String?,
-        // Foto de evidencia del equipo: la app no la guarda, solo viaja al PDF.
-        val fotoEvidencia: String? = null
+        // Foto de evidencia del equipo: se conserva en la medición y se usa
+        // también al regenerar el PDF.
+        val fotoEvidencia: String? = null,
+        // Instantanea ambiental tomada desde Open-Meteo al momento de la prueba.
+        val condiciones: CondicionesAmbientales = CondicionesAmbientales()
     )
 
     fun generar(context: Context, datos: DatosInforme): File {
@@ -116,14 +120,29 @@ object InformePdf {
             linea(cuerpo, "Sin lectura anterior: primera medicion del equipo.")
             linea(cuerpo, "Actual  (${datos.actualFecha}): ${datos.actualValores}")
         }
+        y += 8f
+
+        linea(subtitulo, "Condiciones ambientales (Open-Meteo)")
+        if (datos.condiciones.disponible) {
+            datos.condiciones.textoPdf().lineSequence().forEach { linea(cuerpo, it) }
+            val advertencias = datos.condiciones.advertencias()
+            advertencias.forEach { linea(gris, "Aviso: $it") }
+        } else {
+            linea(gris, "Sin condiciones ambientales registradas.")
+        }
         y += 14f
 
         // Evidencia fotografica: como estaba el equipo al momento de la prueba.
         val foto = datos.fotoEvidencia?.let { leerBitmap(context, it) }
         if (foto != null) {
             linea(subtitulo, "Evidencia fotografica del equipo")
-            val ancho = 380f
-            val alto = foto.height * (ancho / foto.width)
+            // Ajusta la foto al ancho disponible y al espacio que queda en la
+            // página para que no se corte ni tape el pie del protocolo.
+            val anchoMax = 380f
+            val altoMax = (842f - y - 70f).coerceAtLeast(80f)
+            val escala = minOf(anchoMax / foto.width, altoMax / foto.height)
+            val ancho = foto.width * escala
+            val alto = foto.height * escala
             val destino = RectF(40f, y, 40f + ancho, y + alto)
             canvas.drawBitmap(foto, null, destino, null)
             canvas.drawRect(destino, marco)
@@ -151,9 +170,16 @@ object InformePdf {
         return file
     }
 
-    // Lee la imagen de evidencia desde su Uri (cámara o galería).
+    // Lee la imagen de evidencia desde su Uri (cámara o galería) o desde una
+    // ruta local guardada en la medición.
     private fun leerBitmap(context: Context, uri: String): Bitmap? = try {
-        context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }
+        val parsed = Uri.parse(uri)
+        when (parsed.scheme) {
+            null, "file" -> BitmapFactory.decodeFile(parsed.path ?: uri)
+            else -> context.contentResolver.openInputStream(parsed)?.use {
+                BitmapFactory.decodeStream(it)
+            }
+        }
     } catch (e: Exception) {
         null
     }

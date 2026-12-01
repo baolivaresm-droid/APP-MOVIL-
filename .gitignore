@@ -9,3 +9,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Firma local (no subir credenciales)
+keystore.properties
+/keystore/

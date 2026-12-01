@@ -91,11 +91,22 @@ object Validaciones {
     }
 
     // Valor del trabajo ejecutado (opcional en el protocolo)
+    fun precioNumero(valor: String): Double? {
+        if (valor.isBlank()) return null
+        val limpio = valor.trim()
+        // En Chile se usa punto para miles y coma para decimales.
+        val normalizado = if (limpio.contains(',') && limpio.contains('.')) {
+            limpio.replace(".", "").replace(",", ".")
+        } else {
+            limpio.replace(",", ".")
+        }
+        return normalizado.toDoubleOrNull()
+    }
+
     fun precio(valor: String): String? {
         if (valor.isBlank()) return null
-        val normalizado = valor.trim().replace(",", ".")
-        if (normalizado.toDoubleOrNull() == null) return "Ingresa un valor numérico"
-        if (normalizado.toDouble() < 0) return "El valor no puede ser negativo"
+        val numero = precioNumero(valor) ?: return "Ingresa un valor numérico"
+        if (numero < 0) return "El valor no puede ser negativo"
         return null
     }
 }

@@ -1,6 +1,7 @@
 package com.example.appmovil.repository.models
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 // Roles de usuario de la app Induztek.
@@ -18,7 +19,10 @@ const val ESTADO_RECHAZADO = "RECHAZADO"
 // Técnico Induztek.
 // rol: ADMIN administra y aprueba registros; TECNICO ejecuta las pruebas en terreno.
 // estado: el administrador debe aprobar la cuenta antes de que el técnico pueda iniciar sesión.
-@Entity(tableName = "usuarios")
+@Entity(
+    tableName = "usuarios",
+    indices = [Index(value = ["email"], unique = true)]
+)
 data class Usuario(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,

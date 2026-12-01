@@ -19,9 +19,15 @@ interface MedicionDao {
     @Query("SELECT * FROM mediciones WHERE id = :id")
     suspend fun getMedicionById(id: Long): Medicion?
 
+    @Query("SELECT * FROM mediciones ORDER BY id")
+    fun getAllMediciones(): Flow<List<Medicion>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMedicion(medicion: Medicion): Long
 
     @Update
     suspend fun updateMedicion(medicion: Medicion)
+
+    @Query("DELETE FROM mediciones WHERE id = :id")
+    suspend fun deleteMedicion(id: Long)
 }

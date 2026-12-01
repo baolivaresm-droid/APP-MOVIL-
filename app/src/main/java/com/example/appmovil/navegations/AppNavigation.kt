@@ -58,6 +58,7 @@ import com.example.appmovil.view.utils.navPopEnterTransition
 import com.example.appmovil.view.utils.navPopExitTransition
 import com.example.appmovil.viewmodels.AdminViewModel
 import com.example.appmovil.viewmodels.AsignacionViewModel
+import com.example.appmovil.viewmodels.CondicionesAmbientalesViewModel
 import com.example.appmovil.viewmodels.EmpresaViewModel
 import com.example.appmovil.viewmodels.InformeViewModel
 import com.example.appmovil.viewmodels.LoginViewModel
@@ -65,6 +66,7 @@ import com.example.appmovil.viewmodels.MaquinaViewModel
 import com.example.appmovil.viewmodels.MedicionViewModel
 import com.example.appmovil.viewmodels.RegistroViewModel
 import com.example.appmovil.viewmodels.SucursalViewModel
+import com.example.appmovil.retrofit.SyncViewModel
 import com.example.appmovil.viewmodels.TemaViewModel
 import kotlinx.coroutines.launch
 
@@ -114,6 +116,8 @@ fun AppNavigation(temaViewModel: TemaViewModel) {
     val maquinaViewModel: MaquinaViewModel = viewModel()
     val medicionViewModel: MedicionViewModel = viewModel()
     val informeViewModel: InformeViewModel = viewModel()
+    val condicionesViewModel: CondicionesAmbientalesViewModel = viewModel()
+    val syncViewModel: SyncViewModel = viewModel()
 
     val loginState by loginViewModel.uiState.collectAsStateWithLifecycle()
     val modoOscuro by temaViewModel.activo.collectAsStateWithLifecycle()
@@ -287,6 +291,7 @@ fun AppNavigation(temaViewModel: TemaViewModel) {
                     AdminScreen(
                         adminViewModel = adminViewModel,
                         informeViewModel = informeViewModel,
+                        syncViewModel = syncViewModel,
                         onNavigateToEmpresa = { navController.navigate("adminEmpresa/$it") }
                     )
                 }
@@ -348,8 +353,11 @@ fun AppNavigation(temaViewModel: TemaViewModel) {
                 ) { entry ->
                     MedicionFormScreen(
                         maquinaId = entry.arguments?.getLong("maquinaId") ?: 0L,
+                        usuarioId = usuario?.id ?: 0L,
                         maquinaViewModel = maquinaViewModel,
                         medicionViewModel = medicionViewModel,
+                        sucursalViewModel = sucursalViewModel,
+                        condicionesViewModel = condicionesViewModel,
                         onBackClick = { navController.popBackStack() },
                         onMedicionGuardada = { navController.navigate("informe/$it") },
                         onNavigateToInforme = { navController.navigate("informe/$it") }

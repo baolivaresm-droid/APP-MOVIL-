@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -34,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,27 +74,36 @@ import com.example.appmovil.repository.models.Usuario
 import com.example.appmovil.repository.models.ESTADO_APROBADO
 import com.example.appmovil.repository.models.ESTADO_PENDIENTE
 import com.example.appmovil.repository.models.ESTADO_RECHAZADO
+import com.example.appmovil.view.utils.InformePdf
 import com.example.appmovil.view.utils.categoriasMaquina
 import com.example.appmovil.viewmodels.AdminViewModel
 import com.example.appmovil.viewmodels.Validaciones
 import com.example.appmovil.viewmodels.InformeViewModel
+import com.example.appmovil.retrofit.SyncUiState
+import com.example.appmovil.retrofit.SyncViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 // Panel de administración de Induztek.
-// Cuatro secciones: cuentas de técnicos, empresas, maquinaria pendiente de
-// validar e historial de protocolos emitidos.
+// Cuatro secciones: cuentas de técnicos, empresas, maquinaria registrada e
+// historial de protocolos emitidos.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminScreen(
     adminViewModel: AdminViewModel,
     informeViewModel: InformeViewModel,
+    syncViewModel: SyncViewModel,
     onNavigateToEmpresa: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val syncState by syncViewModel.uiState.collectAsStateWithLifecycle()
     val tecnicos by adminViewModel.tecnicos.collectAsStateWithLifecycle()
     val empresas by adminViewModel.empresas.collectAsStateWithLifecycle()
     val sucursales by adminViewModel.sucursales.collectAsStateWithLifecycle()
-    val maquinasPendientes by adminViewModel.maquinasPendientes.collectAsStateWithLifecycle()
+    val maquinas by adminViewModel.maquinas.collectAsStateWithLifecycle()
     val asignaciones by adminViewModel.asignaciones.collectAsStateWithLifecycle()
     val informes by informeViewModel.informes.collectAsStateWithLifecycle()
 
@@ -103,10 +115,20 @@ fun AdminScreen(
     var empresaEditando by remember { mutableStateOf<Empresa?>(null) }
     var showEditMaquina by remember { mutableStateOf(false) }
     var maquinaEditando by remember { mutableStateOf<Maquina?>(null) }
+    var showEditTecnico by remember { mutableStateOf(false) }
+    var tecnicoEditando by remember { mutableStateOf<Usuario?>(null) }
+    var showEditInforme by remember { mutableStateOf(false) }
+    var informeEditando by remember { mutableStateOf<Informe?>(null) }
     var aEliminar by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var informeAEliminar by remember { mutableStateOf<Informe?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(bottom = 80.dp)) {
+            SyncServerCard(
+                state = syncState,
+                onSync = { syncViewModel.sincronizar() },
+                onDismiss = { syncViewModel.limpiarMensaje() }
+            )
             PrimaryScrollableTabRow(
                 selectedTabIndex = tab,
                 edgePadding = 8.dp,
@@ -125,7 +147,7 @@ fun AdminScreen(
                 Tab(
                     selected = tab == 2,
                     onClick = { tab = 2 },
-                    text = { Text("Maquinaria (${maquinasPendientes.size})") }
+                    text = { Text("Maquinaria (${maquinas.size})") }
                 )
                 Tab(
                     selected = tab == 3,
@@ -139,7 +161,14 @@ fun AdminScreen(
                     tecnicos = tecnicos,
                     asignaciones = asignaciones,
                     onAprobar = { adminViewModel.aprobar(it) },
-                    onRechazar = { adminViewModel.rechazar(it) }
+                    onRechazar = { adminViewModel.rechazar(it) },
+                    onEditar = { id ->
+                        tecnicos.find { it.id == id }?.let {
+                            tecnicoEditando = it
+                            showEditTecnico = true
+                        }
+                    },
+                    onEliminar = { aEliminar = "Técnico" to it }
                 )
                 1 -> ListaEmpresas(
                     empresas = empresas,
@@ -153,16 +182,17 @@ fun AdminScreen(
                     onEliminar = { aEliminar = "Empresa" to it }
                 )
                 2 -> ListaMaquinas(
-                    maquinas = maquinasPendientes,
+                    maquinas = maquinas,
                     sucursales = sucursales,
                     onAprobar = { adminViewModel.aprobarMaquina(it) },
                     onRechazar = { adminViewModel.rechazarMaquina(it) },
                     onEditar = { id ->
-                        maquinasPendientes.find { it.id == id }?.let { 
-                            maquinaEditando = it 
-                            showEditMaquina = true 
+                        maquinas.find { it.id == id }?.let {
+                            maquinaEditando = it
+                            showEditMaquina = true
                         }
-                    }
+                    },
+                    onEliminar = { aEliminar = "Máquina" to it }
                 )
                 else -> ListaInformes(
                     informes = informes,
@@ -179,7 +209,12 @@ fun AdminScreen(
                                 Toast.LENGTH_LONG
                             ).show()
                         }
-                    }
+                    },
+                    onEditar = { informe ->
+                        informeEditando = informe
+                        showEditInforme = true
+                    },
+                    onEliminar = { informeAEliminar = it }
                 )
             }
         }
@@ -248,8 +283,108 @@ fun AdminScreen(
             sucursales = sucursales,
             onDismiss = { showEditMaquina = false },
             onConfirm = { id, sucursalId, categoria, codigo ->
-                adminViewModel.editarMaquina(id, sucursalId, categoria, codigo)
+                adminViewModel.editarMaquina(id, sucursalId, categoria, codigo) {
+                    Toast.makeText(
+                        context,
+                        "No se pudo guardar: el código ya existe en esa sucursal",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 showEditMaquina = false
+            }
+        )
+    }
+
+    if (showEditTecnico) {
+        EditarTecnicoDialog(
+            tecnico = tecnicoEditando,
+            onDismiss = { showEditTecnico = false },
+            onConfirm = { nombre, email, telefono, estado ->
+                tecnicoEditando?.let {
+                    adminViewModel.editarTecnico(
+                        usuarioId = it.id,
+                        nombre = nombre,
+                        email = email,
+                        telefono = telefono,
+                        estado = estado
+                    ) {
+                        Toast.makeText(
+                            context,
+                            "No se pudo guardar: el correo ya está registrado",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                showEditTecnico = false
+            }
+        )
+    }
+
+    if (showEditInforme) {
+        EditarInformeDialog(
+            informe = informeEditando,
+            onDismiss = { showEditInforme = false },
+            onConfirm = { valores, observaciones, precioTexto ->
+                val informe = informeEditando
+                if (informe != null) {
+                    val empresa = empresas.find { it.id == informe.empresaId }
+                    val sucursal = sucursales.find { it.id == informe.sucursalId }
+                    val tecnico = tecnicos.find { it.id == informe.usuarioId }
+                    val precio = precioTexto.trim().replace(",", ".").toDoubleOrNull()
+                    val actualizado = informe.copy(
+                        valores = valores,
+                        observaciones = observaciones,
+                        precio = precio
+                    )
+                    scope.launch {
+                        try {
+                            val nuevoPdf = withContext(Dispatchers.IO) {
+                                InformePdf.generar(
+                                    context = context,
+                                    datos = InformePdf.DatosInforme(
+                                        empresaNombre = empresa?.nombre.orEmpty(),
+                                        empresaRut = empresa?.rut.orEmpty(),
+                                        sucursalNombre = sucursal?.nombre.orEmpty(),
+                                        sucursalDireccion = sucursal?.direccion.orEmpty(),
+                                        sucursalComuna = sucursal?.comuna.orEmpty(),
+                                        sucursalTelefono = sucursal?.telefono.orEmpty(),
+                                        tecnicoNombre = tecnico?.nombre.orEmpty(),
+                                        tecnicoEmail = tecnico?.email.orEmpty(),
+                                        categoria = informe.categoria,
+                                        codigo = informe.codigo,
+                                        actualValores = valores,
+                                        actualObs = observaciones,
+                                        actualFecha = informe.fechaHora,
+                                        actualPrecio = precio,
+                                        previaValores = informe.previaValores,
+                                        previaFecha = informe.previaFecha,
+                                        fotoEvidencia = informe.fotoPath
+                                    )
+                                )
+                            }
+                            runCatching { File(informe.pdfPath).delete() }
+                            informeViewModel.actualizar(
+                                actualizado.copy(pdfPath = nuevoPdf.absolutePath)
+                            )
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    context,
+                                    "Informe actualizado y PDF regenerado",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo regenerar el PDF: ${e.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                }
+                showEditInforme = false
             }
         )
     }
@@ -260,22 +395,54 @@ fun AdminScreen(
             title = { Text("Eliminar $tipo") },
             text = {
                 Text(
-                    if (tipo == "Empresa") {
-                        "Se eliminará la empresa y todas sus sucursales, maquinaria e informes. ¿Continuar?"
-                    } else {
-                        "Se eliminará la sucursal y todo su contenido. ¿Continuar?"
+                    when (tipo) {
+                        "Empresa" ->
+                            "Se eliminará la empresa y todas sus sucursales, maquinaria e informes. ¿Continuar?"
+                        "Sucursal" ->
+                            "Se eliminará la sucursal y todo su contenido. ¿Continuar?"
+                        "Técnico" ->
+                            "Se eliminará el técnico, sus asignaciones y sus informes emitidos. " +
+                                "Las mediciones se conservan como historial. ¿Continuar?"
+                        "Máquina" ->
+                            "Se eliminará la máquina junto con sus mediciones e informes. ¿Continuar?"
+                        else -> "¿Continuar?"
                     }
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (tipo == "Empresa") adminViewModel.eliminarEmpresa(id)
-                    else adminViewModel.eliminarSucursal(id)
+                    when (tipo) {
+                        "Empresa" -> adminViewModel.eliminarEmpresa(id)
+                        "Sucursal" -> adminViewModel.eliminarSucursal(id)
+                        "Técnico" -> adminViewModel.eliminarTecnico(id)
+                        "Máquina" -> adminViewModel.eliminarMaquina(id)
+                    }
                     aEliminar = null
                 }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { aEliminar = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    informeAEliminar?.let { informe ->
+        AlertDialog(
+            onDismissRequest = { informeAEliminar = null },
+            title = { Text("Eliminar informe") },
+            text = {
+                Text(
+                    "Se eliminará el informe ${informe.codigo} del ${informe.fechaHora} " +
+                        "y su archivo PDF. La medición se conserva. ¿Continuar?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    informeViewModel.eliminar(informe) { informeAEliminar = null }
+                }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { informeAEliminar = null }) { Text("Cancelar") }
             }
         )
     }
@@ -300,11 +467,72 @@ private fun compartirInforme(context: android.content.Context, archivo: File, co
 // ================= SECCIÓN 1: TÉCNICOS =================
 
 @Composable
+private fun SyncServerCard(
+    state: SyncUiState,
+    onSync: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.CloudUpload,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sincronización con BackendInduztek",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Sube los datos locales al servidor Spring Boot.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(onClick = onSync, enabled = !state.sincronizando) {
+                    if (state.sincronizando) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Sincronizar")
+                    }
+                }
+            }
+            state.mensaje?.let { mensaje ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = mensaje,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.error) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary
+                    )
+                    TextButton(onClick = onDismiss) { Text("Ocultar") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ListaTecnicos(
     tecnicos: List<Usuario>,
     asignaciones: List<Asignacion>,
     onAprobar: (Long) -> Unit,
-    onRechazar: (Long) -> Unit
+    onRechazar: (Long) -> Unit,
+    onEditar: (Long) -> Unit,
+    onEliminar: (Long) -> Unit
 ) {
     val pendientes = tecnicos.count { it.estado == ESTADO_PENDIENTE }
 
@@ -345,7 +573,9 @@ private fun ListaTecnicos(
                 tecnico = tecnico,
                 sucursalesAsignadas = asignaciones.count { it.usuarioId == tecnico.id },
                 onAprobar = { onAprobar(tecnico.id) },
-                onRechazar = { onRechazar(tecnico.id) }
+                onRechazar = { onRechazar(tecnico.id) },
+                onEditar = { onEditar(tecnico.id) },
+                onEliminar = { onEliminar(tecnico.id) }
             )
         }
     }
@@ -356,7 +586,9 @@ private fun TecnicoCard(
     tecnico: Usuario,
     sucursalesAsignadas: Int,
     onAprobar: () -> Unit,
-    onRechazar: () -> Unit
+    onRechazar: () -> Unit,
+    onEditar: () -> Unit,
+    onEliminar: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -388,6 +620,26 @@ private fun TecnicoCard(
                 icon = Icons.Filled.LocationOn,
                 texto = "$sucursalesAsignadas sucursal(es) asignada(s)"
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                IconButton(onClick = onEditar) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Editar técnico",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = onEliminar) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Eliminar técnico",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
 
             if (tecnico.estado == ESTADO_PENDIENTE) {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -494,7 +746,7 @@ private fun ListaEmpresas(
     }
 }
 
-// ================= SECCIÓN 3: MAQUINARIA PENDIENTE =================
+// ================= SECCIÓN 3: MAQUINARIA =================
 
 @Composable
 private fun ListaMaquinas(
@@ -502,12 +754,13 @@ private fun ListaMaquinas(
     sucursales: List<Sucursal>,
     onAprobar: (Long) -> Unit,
     onRechazar: (Long) -> Unit,
-    onEditar: (Long) -> Unit
+    onEditar: (Long) -> Unit,
+    onEliminar: (Long) -> Unit
 ) {
     if (maquinas.isEmpty()) {
         EstadoVacio(
             icono = Icons.Filled.Check,
-            titulo = "Sin maquinaria pendiente",
+            titulo = "Sin maquinaria registrada",
             mensaje = "Los equipos que propongan los técnicos en terreno aparecerán aquí para su validación."
         )
         return
@@ -541,7 +794,11 @@ private fun ListaMaquinas(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         IconButton(onClick = { onEditar(maquina.id) }) {
                             Icon(
                                 imageVector = Icons.Filled.Edit,
@@ -549,23 +806,35 @@ private fun ListaMaquinas(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Button(onClick = { onAprobar(maquina.id) }, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = { onEliminar(maquina.id) }) {
                             Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Eliminar maquinaria",
+                                tint = MaterialTheme.colorScheme.error
                             )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text("Aprobar")
                         }
-                        OutlinedButton(onClick = { onRechazar(maquina.id) }, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text("Rechazar")
+                        if (maquina.estado == ESTADO_PENDIENTE) {
+                            Button(onClick = { onAprobar(maquina.id) }, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Aprobar")
+                            }
+                            OutlinedButton(
+                                onClick = { onRechazar(maquina.id) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Rechazar")
+                            }
                         }
                     }
                 }
@@ -581,7 +850,9 @@ private fun ListaInformes(
     informes: List<Informe>,
     empresas: List<Empresa>,
     sucursales: List<Sucursal>,
-    onCompartir: (Informe) -> Unit
+    onCompartir: (Informe) -> Unit,
+    onEditar: (Informe) -> Unit,
+    onEliminar: (Informe) -> Unit
 ) {
     if (informes.isEmpty()) {
         EstadoVacio(
@@ -619,7 +890,12 @@ private fun ListaInformes(
                     )
                 }
                 items(deSucursal, key = { it.id }) { informe ->
-                    InformeCard(informe = informe, onCompartir = { onCompartir(informe) })
+                    InformeCard(
+                        informe = informe,
+                        onCompartir = { onCompartir(informe) },
+                        onEditar = { onEditar(informe) },
+                        onEliminar = { onEliminar(informe) }
+                    )
                 }
             }
         }
@@ -629,7 +905,9 @@ private fun ListaInformes(
 @Composable
 private fun InformeCard(
     informe: Informe,
-    onCompartir: () -> Unit
+    onCompartir: () -> Unit,
+    onEditar: () -> Unit,
+    onEliminar: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -663,6 +941,20 @@ private fun InformeCard(
                     )
                     Spacer(modifier = Modifier.size(6.dp))
                     Text("PDF")
+                }
+                IconButton(onClick = onEditar) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Editar informe",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(onClick = onEliminar) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Eliminar informe",
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -831,6 +1123,191 @@ private fun AgregarMaquinaAdminDialog(
                 onClick = { onConfirm(maquina?.id ?: -1L, sucursalId, categoria, codigo.trim()) },
                 enabled = esValido
             ) { Text(if (maquina == null) "Registrar" else "Guardar cambios") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun EditarTecnicoDialog(
+    tecnico: Usuario?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String, String) -> Unit
+) {
+    if (tecnico == null) return
+
+    var nombre by remember(tecnico.id) { mutableStateOf(tecnico.nombre) }
+    var email by remember(tecnico.id) { mutableStateOf(tecnico.email) }
+    var telefono by remember(tecnico.id) { mutableStateOf(tecnico.telefono.filter { it.isDigit() }) }
+    var estado by remember(tecnico.id) { mutableStateOf(tecnico.estado) }
+    var expandedEstado by remember { mutableStateOf(false) }
+
+    val nombreError = Validaciones.nombre(nombre).takeIf { nombre.isNotBlank() }
+    val emailError = Validaciones.email(email).takeIf { email.isNotBlank() }
+    val telefonoError = Validaciones.telefono(telefono).takeIf { telefono.isNotBlank() }
+    val esValido = Validaciones.nombre(nombre) == null &&
+        Validaciones.email(email) == null &&
+        Validaciones.telefono(telefono) == null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar técnico") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = nombre,
+                    onValueChange = { nombre = it },
+                    label = { Text("Nombre *") },
+                    singleLine = true,
+                    isError = nombreError != null,
+                    supportingText = {
+                        nombreError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Correo *") },
+                    singleLine = true,
+                    isError = emailError != null,
+                    supportingText = {
+                        emailError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = telefono,
+                    onValueChange = { telefono = it.filter { c -> c.isDigit() } },
+                    label = { Text("Teléfono") },
+                    singleLine = true,
+                    isError = telefonoError != null,
+                    supportingText = {
+                        telefonoError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Box {
+                    OutlinedTextField(
+                        value = when (estado) {
+                            ESTADO_APROBADO -> "Aprobado"
+                            ESTADO_RECHAZADO -> "Rechazado"
+                            else -> "Pendiente"
+                        },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Estado") },
+                        trailingIcon = {
+                            TextButton(onClick = { expandedEstado = !expandedEstado }) {
+                                Text(if (expandedEstado) "▲" else "▼")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    DropdownMenu(
+                        expanded = expandedEstado,
+                        onDismissRequest = { expandedEstado = false }
+                    ) {
+                        listOf(ESTADO_PENDIENTE, ESTADO_APROBADO, ESTADO_RECHAZADO).forEach { valor ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when (valor) {
+                                            ESTADO_APROBADO -> "Aprobado"
+                                            ESTADO_RECHAZADO -> "Rechazado"
+                                            else -> "Pendiente"
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    estado = valor
+                                    expandedEstado = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(nombre.trim(), email.trim(), telefono.trim(), estado) },
+                enabled = esValido
+            ) { Text("Guardar cambios") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun EditarInformeDialog(
+    informe: Informe?,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String) -> Unit
+) {
+    if (informe == null) return
+
+    var valores by remember(informe.id) { mutableStateOf(informe.valores) }
+    var observaciones by remember(informe.id) { mutableStateOf(informe.observaciones) }
+    var precio by remember(informe.id) { mutableStateOf(informe.precio?.toString().orEmpty()) }
+
+    val valoresError = Validaciones.medicion(valores).takeIf { valores.isNotBlank() }
+    val precioError = Validaciones.precio(precio).takeIf { precio.isNotBlank() }
+    val esValido = Validaciones.medicion(valores) == null && Validaciones.precio(precio) == null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Editar informe ${informe.codigo}") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = valores,
+                    onValueChange = { valores = it },
+                    label = { Text("Valores de la medición *") },
+                    minLines = 2,
+                    isError = valoresError != null,
+                    supportingText = {
+                        valoresError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = observaciones,
+                    onValueChange = { observaciones = it },
+                    label = { Text("Observaciones") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = precio,
+                    onValueChange = { nuevo ->
+                        precio = nuevo.filter { it.isDigit() || it == '.' || it == ',' }
+                    },
+                    label = { Text("Valor del trabajo (opcional)") },
+                    singleLine = true,
+                    prefix = { Text("$ ") },
+                    isError = precioError != null,
+                    supportingText = {
+                        precioError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(valores.trim(), observaciones.trim(), precio.trim()) },
+                enabled = esValido
+            ) { Text("Guardar y regenerar PDF") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }

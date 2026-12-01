@@ -9,7 +9,8 @@ import com.example.appmovil.repository.models.ESTADO_APROBADO
 
 // Maquinaria en planta (CasoA pantalla 4: detalle/historial de la sucursal).
 // La foto de referencia del equipo es la imagen de su categoría (rele.jpg,
-// transformador.jpg, etc.): la app no guarda fotos tomadas en terreno.
+// transformador.jpg, etc.); las fotos tomadas en terreno se guardan asociadas
+// a cada medición.
 // estado: el administrador la deja APROBADA; si la propone un técnico queda
 // PENDIENTE hasta que la valide.
 @Entity(
