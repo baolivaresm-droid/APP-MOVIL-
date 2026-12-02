@@ -57,4 +57,21 @@ class ValidacionesTest {
             Validaciones.codigoMaquina("REL 123")
         )
     }
+
+    @Test
+    fun precioRechazaValoresNegativos() {
+        assertEquals(
+            "El valor no puede ser negativo",
+            Validaciones.precio("-1")
+        )
+        assertEquals(
+            "El valor no puede ser negativo",
+            Validaciones.precio("-85000")
+        )
+        assertEquals(
+            "El valor no puede ser negativo",
+            Validaciones.precio("-85.000,50")
+        )
+        assertNull(Validaciones.precio("0"))
+    }
 }
