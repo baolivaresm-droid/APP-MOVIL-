@@ -176,21 +176,107 @@ mvnw.cmd test
 
 ##  Pruebas y cobertura
 
-```bash
-# App
-./gradlew :app:testDebugUnitTest
+### Pruebas unitarias existentes
 
-# Backend
-cd ../BackendInduztek
-mvnw.cmd test
+Las pruebas están en `app/src/test/java/com/example/appmovil/` y usan JUnit 4 con `kotlinx-coroutines-test`, dependencias que ya incluía el proyecto. No necesitan emulador ni Internet: las llamadas a Open-Meteo se reemplazan por dobles de prueba.
+
+| Archivo | Pruebas | Qué valida |
+|---|---:|---|
+| `ValidacionesTest.kt` | 7 | Contraseña segura, RUT chileno, medición del protocolo, precio numérico/opcional/negativo, montos chilenos y código de máquina. |
+| `CondicionesAmbientalesTest.kt` | 3 | Disponibilidad de las condiciones, resumen para pantalla/PDF y advertencias por humedad, condensación y viento. |
+| `RemoteDtosTest.kt` | 2 | Que `MedicionDto` e `InformeDto` no envíen rutas locales (`fotoPath`, `pdfPath`) al backend. |
+| `OpenMeteoRepositoryTest.kt` | 3 | Geocodificación y mapeo de la respuesta, sucursal sin comuna y respuesta sin datos actuales. |
+| `ExampleUnitTest.kt` | 1 | Prueba base de suma incluida por la plantilla. |
+| **Total** | **16** | **16 pruebas aprobadas, 0 fallos.** |
+
+Pruebas agregadas en esta versión final:
+
+- `precioRechazaValoresNegativos`: comprueba que `-1`, `-85000` y `-85.000,50` se rechacen con el mensaje "El valor no puede ser negativo", y que `0` sí sea válido.
+- `precioVacioEsValidoPorqueElCampoEsOpcional`: comprueba que un precio vacío o con espacios sea válido y que `precioNumero("")` devuelva `null`.
+- `sucursalSinComunaFallaSinConsultarOpenMeteo`: comprueba que una comuna vacía devuelva `Result.failure` con `IllegalArgumentException` y que no se llame a la geocodificación ni al clima.
+- `respuestaSinDatosActualesFallaConMensajeClaro`: simula una respuesta con `current = null` y comprueba el mensaje "Open-Meteo no devolvio condiciones actuales".
+
+### Corrección monetaria
+
+`precioNumero()` ahora interpreta el formato chileno: el punto separa miles y la coma separa decimales. Si no hay coma, un punto con grupos de tres dígitos se considera separador de miles (`85.000`); un único punto con otra cantidad de dígitos se acepta como decimal para no romper valores que provienen de `Double.toString()` (`85000.5`). Los textos y separadores inválidos devuelven `null`.
+
+| Entrada | Resultado |
+|---|---|
+| `85000` | `85000.0` |
+| `85.000` | `85000.0` |
+| `1.250.000` | `1250000.0` |
+| `85.000,50` | `85000.50` |
+| `85000,50` | `85000.50` |
+| `85000.5` | `85000.5` (valor decimal existente) |
+| `-85.000,50` | Rechazado por `precio()`: "El valor no puede ser negativo" |
+| `""` o `"   "` | Válido: el precio es opcional |
+| `texto`, `85.000.50`, `85,00,50`, `85 000` | Rechazados: `precioNumero()` devuelve `null` y `precio()` indica "Ingresa un valor numérico" |
+
+La prueba `precioNumeroInterpretaMontosEnFormatoChileno` reproduce el fallo original —`85.000` se interpretaba como `85.0`— y valida la corrección. Los casos de precio negativo y vacío se mantienen cubiertos por `precioRechazaValoresNegativos` y `precioVacioEsValidoPorqueElCampoEsOpcional`.
+
+Además, `precioParaEdicion()` entrega el precio con coma decimal, sin separadores de miles y sin notación científica. `MedicionFormScreen` y `AdminScreen` lo usan al cargar una medición o un informe existente, en lugar de depender directamente de `toString()`. `AdminScreen` también usa `precioNumero()` al guardar la edición para no reinterpretar mal los montos.
+
+### Ejecutar las pruebas
+
+Desde **Android Studio**:
+
+1. Abrir `app/src/test/java/com/example/appmovil/`.
+2. Clic derecho sobre la carpeta o sobre una clase de prueba → **Run 'Tests in ...'**.
+3. También se pueden ejecutar desde **Gradle → app → verification → testDebugUnitTest**.
+
+Desde **PowerShell**, en la raíz del proyecto Android:
+
+```powershell
+# Todas las pruebas unitarias
+.\gradlew.bat :app:testDebugUnitTest
+
+# Solo una clase, por ejemplo ValidacionesTest
+.\gradlew.bat :app:testDebugUnitTest --tests "com.example.appmovil.ValidacionesTest"
 ```
 
-- App: pruebas unitarias Kotlin/JUnit para validaciones, condiciones ambientales y `OpenMeteoRepository`.
-- Backend: pruebas Spring Boot/H2 para arranque, usuario, empresa y medición con condiciones.
-- Cobertura JaCoCo:
-  - Backend: `BackendInduztek/target/site/jacoco/index.html`.
-  - App: `app/build/outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec` (`.exec`; generar informe con JaCoCo CLI/AGP según versión).
-- Se mantienen al menos 2 pruebas unitarias por componente; la meta académica es **80%**, a verificar con reporte JaCoCo.
+Si Gradle no encuentra un JDK 17, definir `JAVA_HOME` antes de ejecutar:
+
+```powershell
+$env:JAVA_HOME = "C:\ruta\al\jdk-17"
+.\gradlew.bat :app:testDebugUnitTest
+```
+
+Desde **PowerShell**, en la carpeta del backend:
+
+```powershell
+cd ..\BackendInduztek-FINAL
+.\mvnw.cmd test
+```
+
+El backend usa Spring Boot/H2: **6 pruebas aprobadas**. Su cobertura se consulta en `target/site/jacoco/index.html` (medición: 40,2 % de líneas, 227/565).
+
+### Dónde ver los resultados
+
+- Reporte HTML: `app/build/reports/tests/testDebugUnitTest/index.html`
+- Resultados XML: `app/build/test-results/testDebugUnitTest/`
+- Cobertura JaCoCo (archivo de ejecución): `app/build/outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec`
+
+### Cobertura JaCoCo
+
+El proyecto ya aplica el plugin `jacoco` y activa `isTestCoverageEnabled` en `debug`, de modo que el comando de pruebas genera el archivo `.exec`:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest
+```
+
+Para esta medición, el informe HTML/XML se generó con una tarea temporal `JacocoReport` (sin modificar el proyecto) usando las clases de `app/build/tmp/kotlin-classes/debug` y el `.exec` anterior.
+
+Medición del 2026-12-01 con las 16 pruebas unitarias:
+
+| Ámbito | Cobertura de líneas |
+|---|---|
+| Proyecto completo (incluye UI Compose no ejecutada en JVM) | 4,1 % (202/4894) |
+| `OpenMeteoRepository` | 88,9 % (8/9; clase interna principal 90,9 %) |
+| `CondicionesAmbientales` | 74,5 % (35/47) |
+| `Validaciones` | 72,1 % (62/86) |
+| `MedicionDto` / `InformeDto` | 100 % |
+
+La cobertura global de ramas es **2,3 %** (125/5491). El alcance incluye todas las clases compiladas de la app (UI Compose, ViewModels, DAOs, DTOs y utilidades), no solo la lógica con pruebas; por eso el porcentaje global es bajo. No se declara alcanzada la meta académica del 80 % global.
 
 ---
 
