@@ -112,4 +112,52 @@ class OpenMeteoRepositoryTest {
         assertFalse(geocodingLlamado)
         assertFalse(weatherLlamado)
     }
+
+    @Test
+    fun respuestaSinDatosActualesFallaConMensajeClaro() = runTest {
+        val geocoding = object : GeocodingApi {
+            override suspend fun buscar(
+                name: String,
+                count: Int,
+                language: String,
+                format: String
+            ): GeocodingResponse = GeocodingResponse(
+                results = listOf(
+                    GeocodingResult(
+                        name = "La Florida",
+                        latitude = -33.53833,
+                        longitude = -70.55446,
+                        elevation = 648.0,
+                        country = "Chile",
+                        admin1 = "Region Metropolitana"
+                    )
+                )
+            )
+        }
+        val weather = object : OpenMeteoApi {
+            override suspend fun actual(
+                latitude: Double,
+                longitude: Double,
+                current: String,
+                timezone: String
+            ): WeatherResponse = WeatherResponse(
+                latitude = latitude,
+                longitude = longitude,
+                elevation = 648.0,
+                timezone = "America/Santiago",
+                current = null
+            )
+        }
+
+        val resultado = OpenMeteoRepository(geocoding, weather)
+            .obtener("La Florida, Chile")
+
+        assertTrue(resultado.isFailure)
+        val error = resultado.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals(
+            "Open-Meteo no devolvio condiciones actuales",
+            error?.message
+        )
+    }
 }
