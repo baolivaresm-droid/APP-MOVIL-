@@ -74,4 +74,12 @@ class ValidacionesTest {
         )
         assertNull(Validaciones.precio("0"))
     }
+
+    @Test
+    fun precioVacioEsValidoPorqueElCampoEsOpcional() {
+        assertNull(Validaciones.precio(""))
+        assertNull(Validaciones.precio("   "))
+        assertNull(Validaciones.precioNumero(""))
+        assertEquals(85000.0, Validaciones.precioNumero("85000") ?: 0.0, 0.001)
+    }
 }
