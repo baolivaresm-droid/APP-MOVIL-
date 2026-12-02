@@ -92,15 +92,67 @@ object Validaciones {
 
     // Valor del trabajo ejecutado (opcional en el protocolo)
     fun precioNumero(valor: String): Double? {
-        if (valor.isBlank()) return null
         val limpio = valor.trim()
-        // En Chile se usa punto para miles y coma para decimales.
-        val normalizado = if (limpio.contains(',') && limpio.contains('.')) {
-            limpio.replace(".", "").replace(",", ".")
-        } else {
-            limpio.replace(",", ".")
+        if (limpio.isEmpty()) return null
+
+        val negativo = limpio.startsWith("-")
+        val monto = if (negativo) limpio.substring(1) else limpio
+        if (monto.isEmpty()) return null
+
+        // Sin separadores: debe ser un entero.
+        if (!monto.contains('.') && !monto.contains(',')) {
+            if (!monto.all { it.isDigit() }) return null
+            return (if (negativo) "-$monto" else monto).toDoubleOrNull()
         }
-        return normalizado.toDoubleOrNull()
+
+        // La coma es el separador decimal; los puntos son separadores de miles.
+        if (monto.contains(',')) {
+            if (monto.count { it == ',' } != 1) return null
+            val partes = monto.split(',')
+            if (partes.size != 2) return null
+            val enteros = partes[0]
+            val decimales = partes[1]
+            if (decimales.isEmpty() || !decimales.all { it.isDigit() }) return null
+            if (!esEnteroConMiles(enteros)) return null
+            val normalizado = enteros.replace(".", "") + "." + decimales
+            return (if (negativo) "-$normalizado" else normalizado).toDoubleOrNull()
+        }
+
+        // Sin coma, el punto puede ser separador de miles o el punto decimal
+        // que produce Double.toString() al cargar un precio existente.
+        val grupos = monto.split('.')
+        val milesValido = grupos.size > 1 &&
+            grupos.first().length in 1..3 &&
+            grupos.first().all { it.isDigit() } &&
+            grupos.drop(1).all { it.length == 3 && it.all { c -> c.isDigit() } }
+        if (milesValido) {
+            val normalizado = grupos.joinToString("")
+            return (if (negativo) "-$normalizado" else normalizado).toDoubleOrNull()
+        }
+
+        // Un único punto con dígitos a ambos lados se acepta como decimal
+        // para no romper la edición de valores como 85000.5.
+        if (grupos.size == 2 &&
+            grupos[0].isNotEmpty() && grupos[0].all { it.isDigit() } &&
+            grupos[1].isNotEmpty() && grupos[1].all { it.isDigit() }
+        ) {
+            return (if (negativo) "-$monto" else monto).toDoubleOrNull()
+        }
+
+        return null
+    }
+
+    // Formato editable: coma decimal, sin separadores de miles y sin notación científica.
+    fun precioParaEdicion(valor: Double): String =
+        valor.toBigDecimal().stripTrailingZeros().toPlainString().replace('.', ',')
+
+    private fun esEnteroConMiles(valor: String): Boolean {
+        if (valor.isEmpty()) return false
+        if (!valor.contains('.')) return valor.all { it.isDigit() }
+        val grupos = valor.split('.')
+        return grupos.first().length in 1..3 &&
+            grupos.first().all { it.isDigit() } &&
+            grupos.drop(1).all { it.length == 3 && it.all { c -> c.isDigit() } }
     }
 
     fun precio(valor: String): String? {

@@ -330,7 +330,7 @@ fun AdminScreen(
                     val empresa = empresas.find { it.id == informe.empresaId }
                     val sucursal = sucursales.find { it.id == informe.sucursalId }
                     val tecnico = tecnicos.find { it.id == informe.usuarioId }
-                    val precio = precioTexto.trim().replace(",", ".").toDoubleOrNull()
+                    val precio = Validaciones.precioNumero(precioTexto)
                     val actualizado = informe.copy(
                         valores = valores,
                         observaciones = observaciones,
@@ -1256,7 +1256,9 @@ private fun EditarInformeDialog(
 
     var valores by remember(informe.id) { mutableStateOf(informe.valores) }
     var observaciones by remember(informe.id) { mutableStateOf(informe.observaciones) }
-    var precio by remember(informe.id) { mutableStateOf(informe.precio?.toString().orEmpty()) }
+    var precio by remember(informe.id) {
+        mutableStateOf(informe.precio?.let { Validaciones.precioParaEdicion(it) }.orEmpty())
+    }
 
     val valoresError = Validaciones.medicion(valores).takeIf { valores.isNotBlank() }
     val precioError = Validaciones.precio(precio).takeIf { precio.isNotBlank() }

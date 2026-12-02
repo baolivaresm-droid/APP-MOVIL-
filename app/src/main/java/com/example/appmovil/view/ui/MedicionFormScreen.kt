@@ -128,7 +128,7 @@ fun MedicionFormScreen(
         editandoMedicion = med
         valores = med.valores
         observaciones = med.observaciones
-        precio = med.precio?.toString().orEmpty()
+        precio = med.precio?.let { Validaciones.precioParaEdicion(it) }.orEmpty()
         fotoEvidencia = med.fotoPath.orEmpty()
         yaGuardado = false
     }

@@ -82,4 +82,29 @@ class ValidacionesTest {
         assertNull(Validaciones.precioNumero(""))
         assertEquals(85000.0, Validaciones.precioNumero("85000") ?: 0.0, 0.001)
     }
+
+    @Test
+    fun precioNumeroInterpretaMontosEnFormatoChileno() {
+        assertEquals(85000.0, Validaciones.precioNumero("85000") ?: 0.0, 0.001)
+        assertEquals(85000.0, Validaciones.precioNumero("85.000") ?: 0.0, 0.001)
+        assertEquals(1250000.0, Validaciones.precioNumero("1.250.000") ?: 0.0, 0.001)
+        assertEquals(85000.50, Validaciones.precioNumero("85.000,50") ?: 0.0, 0.001)
+        assertEquals(85000.50, Validaciones.precioNumero("85000,50") ?: 0.0, 0.001)
+        assertEquals(85000.5, Validaciones.precioNumero("85000.5") ?: 0.0, 0.001)
+
+        assertNull(Validaciones.precioNumero("texto"))
+        assertNull(Validaciones.precioNumero("85.000.50"))
+        assertNull(Validaciones.precioNumero("85,00,50"))
+        assertNull(Validaciones.precioNumero("85 000"))
+
+        assertEquals("85000,5", Validaciones.precioParaEdicion(85000.5))
+        assertEquals("1250000", Validaciones.precioParaEdicion(1_250_000.0))
+        assertEquals("10000000", Validaciones.precioParaEdicion(10_000_000.0))
+        assertEquals("1,005", Validaciones.precioParaEdicion(1.005))
+        assertEquals(
+            85000.5,
+            Validaciones.precioNumero(Validaciones.precioParaEdicion(85000.5)) ?: 0.0,
+            0.001
+        )
+    }
 }
