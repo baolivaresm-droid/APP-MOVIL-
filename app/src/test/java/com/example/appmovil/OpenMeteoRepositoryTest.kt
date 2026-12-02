@@ -9,6 +9,7 @@ import com.example.appmovil.retrofit.OpenMeteoRepository
 import com.example.appmovil.retrofit.WeatherResponse
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,46 @@ class OpenMeteoRepositoryTest {
         assertEquals(939.9, condiciones.presionSuperficial ?: 0.0, 0.001)
         assertEquals(648.0, condiciones.altitud ?: 0.0, 0.001)
         assertEquals("Open-Meteo", condiciones.fuente)
+    }
+
+    @Test
+    fun sucursalSinComunaFallaSinConsultarOpenMeteo() = runTest {
+        var geocodingLlamado = false
+        var weatherLlamado = false
+
+        val geocoding = object : GeocodingApi {
+            override suspend fun buscar(
+                name: String,
+                count: Int,
+                language: String,
+                format: String
+            ): GeocodingResponse {
+                geocodingLlamado = true
+                error("No se debe geocodificar una sucursal sin comuna")
+            }
+        }
+        val weather = object : OpenMeteoApi {
+            override suspend fun actual(
+                latitude: Double,
+                longitude: Double,
+                current: String,
+                timezone: String
+            ): WeatherResponse {
+                weatherLlamado = true
+                error("No se debe consultar el clima de una sucursal sin comuna")
+            }
+        }
+
+        val resultado = OpenMeteoRepository(geocoding, weather).obtener("   ")
+
+        assertTrue(resultado.isFailure)
+        val error = resultado.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(
+            "La sucursal no tiene una comuna configurada",
+            error?.message
+        )
+        assertFalse(geocodingLlamado)
+        assertFalse(weatherLlamado)
     }
 }
